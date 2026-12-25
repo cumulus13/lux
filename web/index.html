@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>lux panel</title>
+<style>
+:root{--bg:#eef2f7;--card:#fff;--fg:#142033;--dim:#5b687c;--line:#d5dde8;--beam:#a86400;color-scheme:light}
+[data-theme=dark]{--bg:#0f1826;--card:#17233a;--fg:#e8eef8;--dim:#93a2ba;--line:#29395a;--beam:#ffc24b;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:200px 1fr;min-height:100vh;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+nav{background:var(--card);border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:8px}main{padding:20px;min-width:0}
+input,button,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 11px}
+button{cursor:pointer}.go,[aria-current=page]{background:var(--beam);color:var(--bg);font-weight:600}
+nav a{color:inherit;text-decoration:none;padding:7px 11px;border-radius:6px}a{color:var(--beam)}:focus-visible{outline:2px solid var(--beam)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}small{color:var(--dim)}
+svg{width:100%;height:120px;background:var(--card);border:1px solid var(--line)}polyline{fill:none;stroke:var(--beam);stroke-width:2;vector-effect:non-scaling-stroke}
+.item{background:var(--card);border-bottom:1px solid var(--line);padding:12px;overflow-wrap:anywhere}progress{width:100%;height:6px;accent-color:var(--beam)}
+pre{white-space:pre-wrap;font-size:12px;max-height:200px;overflow:auto}textarea{width:100%}section{display:none}section.on{display:block}
+@media(max-width:640px){body{display:block}nav{flex-direction:row;flex-wrap:wrap}}
+</style>
+<nav><strong id="name">lux</strong><a href="#dash">Dashboard</a><a href="#add">Add downloads</a><a href="#settings">Settings</a><button id="theme">Toggle theme</button><button id="auth">Set token</button><small id="meta"></small></nav>
+<main><div id="msg" role="status"></div>
+<section id="dash"><h2 id="speed">0 MB/s</h2><svg viewBox="0 0 119 100" preserveAspectRatio="none" role="img" aria-label="Total speed, last 4 minutes"><polyline id="graph"/></svg><div id="stats" class="row"></div>
+<div class="row"><input id="q" placeholder="Search URL or owner" aria-label="Search"><select id="filter" aria-label="Status"><option value="">All statuses</option><option>queued</option><option>running</option><option>paused</option><option>done</option><option>failed</option><option>canceled</option></select></div><div id="jobs"></div></section>
+<section id="add"><h2>Add downloads</h2><textarea id="urls" rows="6" placeholder="One video URL per line" aria-label="URLs"></textarea><div class="row"><input id="fmt" placeholder="Stream ID (optional)" aria-label="Stream ID"><label>Start at <input id="at" type="datetime-local"></label><label><input type="checkbox" id="pl"> Playlist</label><button id="probe">Show streams</button><button class="go" id="send">Add to queue</button></div><pre id="info"></pre></section>
+<section id="settings"><h2>Settings</h2><p><small>Admin only. Rules override the limit between two server times; a limit of 0 holds the queue.</small></p><div class="row"><label>Simultaneous downloads <input id="max" type="number" min="0" max="64"></label><label>Automatic retries <input id="retries" type="number" min="0" max="10"></label><label><input type="checkbox" id="private"> Allow internal addresses</label></div><textarea id="rules" rows="5" aria-label="Speed rules" placeholder="22:00-06:00 5&#10;09:00-17:00 1"></textarea><button class="go" id="save">Save settings</button></section></main>
+<script>
+const $=id=>document.getElementById(id),root=document.documentElement,hist=Array(120).fill(0),open=new Set();let S,filled;
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const mb=n=>(n/1048576).toFixed(1)+' MB';
+let theme=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';try{theme=localStorage.theme||theme}catch{}root.dataset.theme=theme;
+$('theme').onclick=()=>{const t=root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';try{localStorage.theme=t}catch{}};
+$('auth').onclick=()=>{const t=prompt('Access token');if(t!==null){document.cookie='token='+encodeURIComponent(t)+';path=/;SameSite=Strict'+(location.protocol==='https:'?';Secure':'');filled=false;load()}};
+const route=()=>{const h=['add','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'dash';for(const s of document.querySelectorAll('section'))s.classList.toggle('on',s.id===h);for(const a of document.querySelectorAll('nav a'))a.hash==='#'+h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')};onhashchange=route;route();
+async function api(p,body){const r=await fetch(p,body&&{method:'POST',headers:{'X-Lux':'1'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+async function act(fn){$('msg').textContent='Working…';try{await fn();$('msg').textContent=''}catch(e){$('msg').textContent=e.message}draw()}
+const job=url=>({url,format:$('fmt').value.trim(),playlist:$('pl').checked,startAt:$('at').value?new Date($('at').value).toISOString():undefined});
+const lines=id=>$(id).value.split('\n').map(x=>x.trim()).filter(Boolean);
+$('send').onclick=()=>act(async()=>{const left=lines('urls');while(left.length){await api('/api/jobs',job(left[0]));left.shift();$('urls').value=left.join('\n')}location.hash='dash'});
+$('probe').onclick=()=>act(async()=>{$('info').textContent=(await api('/api/info',job(lines('urls')[0]||''))).text});
+$('save').onclick=()=>act(async()=>{await api('/api/settings',{max:+$('max').value,retries:+$('retries').value,allowPrivate:$('private').checked,rules:lines('rules').map(l=>{const [t,m]=l.split(/\s+/),[from,to]=t.split('-');return{from,to,max:+m}})})});
+function draw(){if(!S)return;const q=$('q').value.toLowerCase();
+$('jobs').replaceChildren(...S.jobs.filter(j=>(!$('filter').value||j.status===$('filter').value)&&(j.url+j.owner).toLowerCase().includes(q)).map(j=>{
+const d=el('div',null,'item'),p=el('progress'),row=el('div',null,'row'),x=el('details');p.max=100;p.value=j.progress;
+row.append(el('small',`#${j.id} ${j.owner}, ${j.status}, ${j.progress.toFixed(1)}%, ${mb(j.size)}, ${mb(j.speed)}/s`));
+const acts={queued:['top','pause','cancel'],running:['pause','cancel'],paused:['resume','cancel','remove'],done:['remove']}[j.status]||['resume','remove'];
+for(const a of acts){const b=el('button',{top:'Move to top',pause:'Pause',resume:j.status==='paused'?'Resume':'Retry',cancel:'Cancel',remove:'Remove'}[a]);b.onclick=()=>act(async()=>{await api(`/api/jobs/${j.id}/${a}`,{});await load()});row.append(b)}
+for(const f of j.files||[]){const a=el('a',f);a.href=`/files/${j.id}/${encodeURIComponent(f)}`;row.append(a)}
+x.open=open.has(j.id);x.ontoggle=()=>x.open?open.add(j.id):open.delete(j.id);x.append(el('summary','Log'),el('pre',(j.log||[]).join('\n')));d.append(el('div',j.url),p,row,x);return d}));
+if(!S.jobs.length)$('jobs').textContent='No downloads yet. Open Add downloads to start.'}
+$('q').oninput=$('filter').onchange=draw;
+async function load(){try{S=await api('/api/state');const total=S.jobs.reduce((a,j)=>a+j.speed,0),n=k=>S.jobs.filter(j=>j.status===k).length;
+document.title=$('name').textContent='lux · '+S.name;$('speed').textContent=mb(total)+'/s';
+hist.push(total);hist.shift();const top=Math.max(...hist,1);$('graph').setAttribute('points',hist.map((v,i)=>i+','+(98-v/top*95)).join(' '));
+$('stats').textContent=`${n('running')} running of ${S.limit} allowed, ${n('queued')} queued, ${n('paused')} paused, ${n('done')} done, ${n('failed')} failed, ${mb(S.jobs.reduce((a,j)=>a+j.size,0))} stored`;
+$('meta').textContent=`${S.user}. Up ${Math.floor(S.uptime/3600)}h ${Math.floor(S.uptime/60)%60}m. ${S.version}`;
+if(!filled){const c=S.settings;$('max').value=c.max;$('retries').value=c.retries;$('private').checked=c.allowPrivate;$('rules').value=(c.rules||[]).map(r=>`${r.from}-${r.to} ${r.max}`).join('\n');filled=true}
+draw()}catch(e){$('msg').textContent=e.message}}
+(async function tick(){await load();setTimeout(tick,2000)})();
+</script></html>
